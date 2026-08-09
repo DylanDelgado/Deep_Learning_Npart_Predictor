@@ -55,9 +55,6 @@ def collision_geometry(
     event_chunk_size=64,
 ):
     """Compute Npart, Ncoll, and b for one batch."""
-    if event_chunk_size <= 0:
-        raise ValueError("event_chunk_size must be positive")
-
     nucleus1.generate_nucleon_positions()
     nucleus2.generate_nucleon_positions()
 

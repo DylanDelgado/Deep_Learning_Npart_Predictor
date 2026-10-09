@@ -3,7 +3,7 @@
 The model is intentionally simple and follows the same logic as the earlier Gaussian
 smear study:
 
-  - the event volume V fluctuates with prescribed reduced cumulants v2, v3, v4,
+  - the event volume V fluctuates with polynomial coefficients v2, v3, v4,
   - conditional on V, the accepted proton count is sampled as a Poisson variable,
   - the measured cumulants of the proton distribution are compared to the inferred
     volume-fluctuation-corrected values from the standard compound-cumulant system.
@@ -64,12 +64,12 @@ def generate_volume_fluctuations(
     size: int,
     rng: np.random.Generator | None = None,
 ) -> np.ndarray:
-    """Create a toy volume distribution with a chosen reduced variance/skew/kurtosis.
+    """Create a positive toy volume distribution from polynomial coefficients.
 
     The model is built from a Gaussian seed and a small set of Hermite-polynomial
     perturbations. This is not exact to arbitrary target cumulants, but it is a
-    practical way to sweep the effect of each reduced volume cumulant in isolation
-    while keeping the distribution strictly positive for typical parameter choices.
+    change in one coefficient generally changes several actual cumulants. Clipping
+    also changes the moments; always inspect the measured volume_reduced values.
     """
     rng = np.random.default_rng() if rng is None else rng
     z = rng.standard_normal(size)
@@ -141,9 +141,9 @@ def simulate_proton_distribution(
 def scenario_table() -> list[dict[str, float | str]]:
     scenarios = [
         Scenario("baseline", 0.00, 0.00, 0.00),
-        Scenario("variance-only", 0.12, 0.00, 0.00),
-        Scenario("skew-only", 0.00, 0.18, 0.00),
-        Scenario("kurtosis-only", 0.00, 0.00, 0.22),
+        Scenario("linear perturbation", 0.12, 0.00, 0.00),
+        Scenario("quadratic perturbation", 0.00, 0.18, 0.00),
+        Scenario("cubic perturbation", 0.00, 0.00, 0.22),
         Scenario("mixed", 0.10, 0.15, 0.18),
     ]
 
@@ -156,7 +156,7 @@ def scenario_table() -> list[dict[str, float | str]]:
             v4=scenario.v4,
             mean_protons_per_volume=0.08,
             size=200000,
-            seed=2026 + int(str(scenario.label)[0] not in ""),
+            seed=2026,  # common random seed across the exploratory scenarios
         )
         rows.append(
             {
@@ -195,20 +195,22 @@ def plot_scenario_summary(rows: Iterable[dict[str, float | str]]) -> None:
 
     x = np.arange(len(labels))
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
-    for ax, values, title in zip(
+    for ax, values, corrected_values, title in zip(
         axes,
         [observed_c2, observed_c3, observed_c4],
+        [corrected_c2, corrected_c3, corrected_c4],
         [r"$C_2$", r"$C_3$", r"$C_4$"],
     ):
         ax.bar(x - 0.19, values, width=0.35, color="#4C78A8", alpha=0.8, label="observed")
-        ax.bar(x + 0.19, [0.0] * len(values), width=0.35, color="#E45756", alpha=0.8)
+        ax.bar(x + 0.19, corrected_values, width=0.35, color="#E45756",
+               alpha=0.8, label="volume-corrected (toy assumption)")
         ax.set_xticks(x)
         ax.set_xticklabels(labels, rotation=25, ha="right")
         ax.set_title(title)
         ax.grid(axis="y", alpha=0.2)
 
     axes[0].legend(frameon=False)
-    fig.suptitle("Observed proton cumulants under tuned volume-fluctuation scenarios", y=1.02)
+    fig.suptitle("Proton cumulants under polynomial volume perturbations", y=1.02)
     fig.tight_layout()
     plt.show()
 

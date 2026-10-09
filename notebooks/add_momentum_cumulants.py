@@ -11,8 +11,9 @@ project_dir = path.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(project_dir))
 from analysis import data
 from analysis.centrality import select_centrality
-from analysis.cumulants import cbwc
-from notebooks.refmult_only_study import prepare_groups, grouped_cbwc
+from analysis.cumulants import (cbwc, prepare_groups, grouped_cbwc, quantities,
+                                plot_cumulants)
+from analysis.plotting import save_figure
 
 out = data.data_dir / 'results/momentum_constrained'
 edges = np.array([0, 5, 10, 20, 30, 40, 50, 60, 70, 80])
@@ -21,40 +22,24 @@ N_BOOTSTRAP = 200
 SEED = 12346
 
 
-def quantities(values):
-    values = np.asarray(values)
-    ratios = np.stack([
-        np.divide(values[..., 2], values[..., 1], out=np.full(values.shape[:-1], np.nan),
-                  where=values[..., 1] != 0),
-        np.divide(values[..., 3], values[..., 1], out=np.full(values.shape[:-1], np.nan),
-                  where=values[..., 1] != 0),
-    ], axis=-1)
-    return np.concatenate([values, ratios], axis=-1)
-
-
 def plot_comparison(values, errors, filename, title, differences=False):
     names = ['True Npart', 'RefMult', 'BDT momentum', 'MLP constrained']
-    fig, axes = plt.subplots(2, 3, figsize=(15, 8), sharex=True)
-    for j, (ax, label) in enumerate(zip(axes.ravel(), ['C1','C2','C3','C4','C3/C2','C4/C2'])):
-        for i, name in enumerate(names):
-            if differences and i == 0:
-                continue
-            ax.errorbar(labels, values[i,:,j], yerr=errors[i,:,j], marker='o', capsize=2,
-                        label=name, color=['#222222','#0072B2','#2ca02c','#d62728'][i])
-        if differences:
-            ax.axhline(0,color='.4')
-        ax.set(title=label,xlabel='Centrality'); ax.tick_params(axis='x',rotation=40); ax.grid(alpha=.2)
-    axes[0,0].legend(frameon=False);fig.suptitle(title);fig.tight_layout()
-    for suffix in ['png','pdf']:fig.savefig(out/suffix/f'{filename}.{suffix}',dpi=180)
-    plt.close(fig)
+    fig, _ = plot_cumulants(values, edges, errors=errors, names=names,
+                            colors=['#222222','#0072B2','#2ca02c','#d62728'],
+                            differences=differences, title=title)
+    save_figure(fig, out, filename)
 
 def main():
-    events = data.load_events(data.data_dir/'processed/eta_phi_events.npz')
     with np.load(out/'results.npz') as saved:
+        data.require_current_acceptance(saved)
         scores = {name: saved[name] for name in ['BDT momentum','MLP constrained']}
         scores['True Npart'] = saved['true']
-    scores['RefMult'] = events['refmult'][events['test']]
-    protons = events['protons'][events['test']]
+        if all(key in saved for key in ('event_id', 'refmult', 'protons')):
+            scores['RefMult'] = saved['refmult']
+            protons = saved['protons']
+        else:
+            raise ValueError('Legacy momentum output has no event alignment metadata. '
+                             'Rerun momentum_constrained_study.py before computing cumulants.')
     names = ['True Npart','RefMult','BDT momentum','MLP constrained']
     selections = {name: select_centrality(scores[name], edges) for name in names}
     results = {}

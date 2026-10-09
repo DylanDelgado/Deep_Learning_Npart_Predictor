@@ -1,0 +1,15 @@
+{
+  "direct_cbwc": "verified",
+  "paired_bootstrap_weights": "verified",
+  "common_fine_bin_identity": "verified",
+  "checkpoint_predictions": {
+    "DeepSets": 6.103515625e-05,
+    "DeepSets + global constraint": 6.103515625e-05,
+    "MLP": 6.103515625e-05,
+    "MLP + global constraint": 6.103515625e-05
+  },
+  "plot_files": {
+    "png": 12,
+    "pdf": 12
+  }
+}

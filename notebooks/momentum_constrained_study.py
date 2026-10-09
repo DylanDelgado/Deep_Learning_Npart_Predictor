@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 project_dir = path.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(project_dir))
 from analysis import data
+from analysis.plotting import save_figure
 from analysis.centrality import select_centrality
 from analysis.cumulants import cbwc
 from models import bdt, constrained_mlp
@@ -26,10 +27,7 @@ def metrics(y, p):
                 bias=float(np.mean(p-y)))
 
 def savefig(fig, name):
-    fig.tight_layout()
-    for suffix in ['png', 'pdf']:
-        fig.savefig(out/suffix/f'{name}.{suffix}', dpi=180)
-    plt.close(fig)
+    save_figure(fig, out, name)
 
 def main():
     for suffix in ['png', 'pdf']:
@@ -73,7 +71,10 @@ def main():
         axes[0].plot(labels,mae,marker='o',label=name); axes[1].plot(labels,widths,marker='o',label=name)
     for ax,title in zip(axes,['MAE by model-defined centrality','True Npart width by model-defined centrality']): ax.set(title=title);ax.tick_params(axis='x',rotation=40);ax.grid(alpha=.2)
     axes[0].legend(frameon=False);savefig(fig,'centrality_performance')
-    np.savez_compressed(out/'results.npz', true=truth, **scores)
+    np.savez_compressed(out/'results.npz', true=truth, event_id=events['event_id'][test],
+                       refmult=events['refmult'][test], protons=events['protons'][test],
+                       sqrt_sNN=events['sqrt_sNN'], inelastic_only=events['inelastic_only'],
+                       train_indices=train, test_indices=test, **scores)
     (out/'metrics.json').write_text(json.dumps(dict(summary=summary,histogram_distances=hist_rows,features=['RefMult','eta counts','pT counts','sum px','sum py','sum pz','sum energy']),indent=2)+'\n')
     (out/'report.md').write_text('# Four-momentum features and constrained MLP\n\n'
         'The models use RefMult, eta-bin counts, pT-bin counts, and the signed sums of px, py, pz and energy for accepted pions and kaons only. Protons and antiprotons are excluded. The constrained MLP adds a differentiable soft-histogram penalty to event-level MSE so the predicted global Npart distribution follows the training target.\n\n'

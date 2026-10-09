@@ -4,16 +4,24 @@ import numpy as np
 
 project_dir = path.Path(__file__).resolve().parents[1]
 data_dir = project_dir / 'data'
+DEFAULT_SQRT_SNN = 3.9
 
 
-def load_urqmd(file=None, n_events=None, sqrt_sNN=3.5, include_phi=False, phi_seed=12345,
-               include_momentum=False):
-    """Load event observables using the acceptance cuts in the original notebooks."""
+def load_urqmd(file=None, n_events=None, sqrt_sNN=DEFAULT_SQRT_SNN, include_phi=False, phi_seed=12345,
+               include_momentum=False, inelastic_only=True):
+    """Load accepted observables, selecting Npart > 0 by default.
+
+    n_events limits ROOT entries read, before selection. Event IDs retain the
+    original entry indices. Set inelastic_only=False to reproduce legacy samples.
+    sqrt_sNN is the assumed boost energy; legacy ROOT files do not record it.
+    """
     import awkward as ak
     import uproot
 
     if file is None:
         file = data_dir / 'raw/urqmd/combined.root'
+    if not np.isfinite(sqrt_sNN) or sqrt_sNN <= 2 * 0.938272:
+        raise ValueError('sqrt_sNN must exceed twice the nucleon mass.')
 
     npart = []
     refmult = []
@@ -99,6 +107,16 @@ def load_urqmd(file=None, n_events=None, sqrt_sNN=3.5, include_phi=False, phi_se
     if include_momentum:
         events.update(momentum_features=np.concatenate(momentum_features),
                       pt_edges=pt_edges)
+    events.update(source_mtime=path.Path(file).stat().st_mtime_ns,
+                  n_source_events=npart.size, inelastic_only=inelastic_only)
+    if inelastic_only:
+        selected = npart > 0
+        for key in ('event_id', 'npart', 'refmult', 'protons', 'features',
+                    'phi_features', 'momentum_features'):
+            if key in events:
+                events[key] = events[key][selected]
+        if not selected.any():
+            raise ValueError('No inelastic events (Npart > 0) were loaded.')
     return events
 
 
@@ -121,3 +139,11 @@ def save_events(file, **arrays):
 def load_events(file):
     with np.load(file, allow_pickle=False) as events:
         return {name: events[name].copy() for name in events.files}
+
+
+def require_current_acceptance(events):
+    """Reject cached model inputs built with the legacy energy/event selection."""
+    if (float(events.get('sqrt_sNN', np.nan)) != DEFAULT_SQRT_SNN or
+            not bool(events.get('inelastic_only', False))):
+        raise ValueError(f'Regenerate this study\'s cached events and models: '
+                         f'current acceptance uses {DEFAULT_SQRT_SNN} GeV and Npart > 0.')

@@ -14,7 +14,8 @@ class Network(nn.Module):
         return self.layers(values).squeeze(-1)
 
 
-def train(features, npart, histogram_weight=0.2, epochs=60, batch_size=2048, seed=12345):
+def train(features, npart, histogram_weight=0.2, epochs=60, batch_size=2048, seed=12345,
+          verbose=False):
     """Train with MSE plus a differentiable soft-histogram distribution penalty."""
     torch.manual_seed(seed)
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -33,7 +34,9 @@ def train(features, npart, histogram_weight=0.2, epochs=60, batch_size=2048, see
     generator = torch.Generator().manual_seed(seed)
     centers = torch.linspace(-4, 4, 161, dtype=torch.float32, device=device)
     target_cdf = soft_cdf(target, centers, chunk_size=8192) if histogram_weight else None
-    for _ in range(epochs):
+    model.training_history = []
+    for epoch in range(epochs):
+        mse_total = 0.0
         order = torch.randperm(len(x), generator=generator)
         for start in range(0, len(x), batch_size):
             index = order[start:start + batch_size]
@@ -47,6 +50,11 @@ def train(features, npart, histogram_weight=0.2, epochs=60, batch_size=2048, see
                 histogram_penalty = torch.mean((predicted_cdf - target_cdf) ** 2)
                 loss = mse + histogram_weight * histogram_penalty * 20
             optimizer.zero_grad(); loss.backward(); optimizer.step()
+            mse_total += float(mse.detach()) * len(index)
+        training_mse = mse_total / len(x)
+        model.training_history.append(dict(epoch=epoch+1, batch_averaged_mse=training_mse))
+        if verbose and ((epoch+1) % 10 == 0 or epoch == 0):
+            print(f'MLP epoch {epoch+1}/{epochs}: normalized training MSE={training_mse:.5f}', flush=True)
     model.register_buffer('input_mean', torch.tensor(mean, dtype=torch.float32))
     model.register_buffer('input_scale', torch.tensor(scale, dtype=torch.float32))
     model.register_buffer('target_mean', torch.tensor(target_mean, dtype=torch.float32))

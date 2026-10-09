@@ -16,7 +16,9 @@ project_dir = path.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(project_dir))
 from analysis import data
 from analysis.centrality import select_centrality
-from analysis.cumulants import compare_estimators, compare_estimators_common_classes
+from analysis.cumulants import (compare_estimators, compare_estimators_common_classes,
+                                prepare_groups, grouped_cbwc, quantities, plot_cumulants)
+from analysis.plotting import save_figure
 from models import mlp, bdt
 
 n_events = 250_000
@@ -29,59 +31,39 @@ colors = ['#222222', '#0072B2', '#D55E00', '#009E73']
 out = data.data_dir / 'results/refmult_only'
 
 
-def prepare_groups(protons, fine_score, masks):
-    groups = []
-    for mask in masks:
-        index = np.flatnonzero(mask)
-        _, inverse = np.unique(np.floor(fine_score[index]).astype(int), return_inverse=True)
-        counts = np.bincount(inverse)
-        means = np.bincount(inverse, weights=protons[index]) / counts
-        centered = protons[index] - means[inverse]
-        groups.append((index, inverse, means, [centered**k for k in range(1, 5)]))
-    return groups
-
-
-def grouped_cbwc(groups, weights):
-    results = []
-    for index, inverse, means, powers in groups:
-        counts = np.bincount(inverse, weights=weights[index], minlength=len(means))
-        moments = [np.divide(np.bincount(inverse, weights=weights[index] * power,
-                                        minlength=len(means)), counts,
-                             out=np.zeros(len(means)), where=counts > 0) for power in powers]
-        m1, m2, m3, m4 = moments
-        c2 = m2 - m1**2
-        values = np.column_stack([means + m1, c2, m3 - 3*m1*m2 + 2*m1**3,
-                                  m4 - 4*m1*m3 + 6*m1**2*m2 - 3*m1**4 - 3*c2**2])
-        results.append(np.average(values, axis=0, weights=counts))
-    return np.array(results)
-
-
-def quantities(c):
-    return np.concatenate([c, (c[..., 2] / c[..., 1])[..., None],
-                           (c[..., 3] / c[..., 1])[..., None]], axis=-1)
-
-
 def draw(values, errors, filename, title, difference=False):
-    fig, axes = plt.subplots(2, 3, figsize=(15, 8), sharex=True)
-    for j, (ax, label) in enumerate(zip(axes.ravel(), ['C1', 'C2', 'C3', 'C4', 'C3/C2', 'C4/C2'])):
-        for i, name in enumerate(names):
-            if difference and i == 0:
-                continue
-            ax.errorbar(np.arange(len(labels)) + (i-1.5)*0.06, values[i, :, j],
-                        yerr=errors[i, :, j], color=colors[i], label=name,
-                        marker=['o', 's', '^', 'D'][i], markersize=4, linewidth=1, capsize=2)
-        if difference:
-            ax.axhline(0, color='0.4', linewidth=0.8)
-        ax.set_ylabel(('Difference in ' if difference else '') + label)
-        ax.set_xticks(np.arange(len(labels)), labels, rotation=40)
-        ax.set_xlabel('Centrality')
-        ax.grid(alpha=0.2)
-    axes[0, 0].legend(frameon=False)
-    fig.suptitle(title)
-    fig.tight_layout()
-    for suffix in ['png', 'pdf']:
-        fig.savefig(out / suffix / f'{filename}.{suffix}', dpi=180)
-    plt.close(fig)
+    fig, _ = plot_cumulants(values, centrality_edges, errors=errors, names=names,
+                            colors=colors, differences=difference, title=title)
+    save_figure(fig, out, filename)
+
+
+def write_report(summary):
+    """Keep the saved report synchronized with this run's actual settings."""
+    lines = ['# RefMult-only baseline study', '',
+        f"Read {summary['n_source_events']:,} ROOT entries; retained {summary['n_events']:,} "
+        f"events with Npart > 0. Split: {summary['n_train']:,} training and "
+        f"{summary['n_test']:,} held-out events (seed {summary['seed']}).", '',
+        'MLP and BDT use RefMult alone. RefMult counts accepted charged pions and kaons; '
+        'protons and antiprotons are excluded from every input. Raw RefMult is a '
+        'centrality score, not an Npart prediction.', '',
+        f"The lab boost assumes sqrt(sNN) = {summary['sqrt_sNN_assumed']} GeV. "
+        'Confirm this against the source simulation before a physical interpretation.', '',
+        '| Model | MAE | RMSE | Bias |', '|---|---:|---:|---:|']
+    for name, metric in summary['metrics'].items():
+        lines.append(f"| {name} | {metric['mae']:.3f} | {metric['rmse']:.3f} | {metric['bias']:+.3f} |")
+    for title, stem in [('Cumulants', 'cumulants'), ('Differences', 'differences'),
+                        ('Shared RefMult classes', 'common_refmult_classes'),
+                        ('Shared RefMult classes and fine bins', 'common_refmult_classes_and_fine_bins'),
+                        ('True Npart response', 'npart_resolution')]:
+        lines += ['', f'![{title}](png/{stem}.png)']
+    lines += ['', f"Errors use {summary['n_bootstrap']} paired event bootstrap replicas "
+        'with fixed memberships and trained models. They exclude boundary/retraining '
+        'variation and finite-sample cumulant bias. Inspect fine-bin occupancy in '
+        'metrics.json; small fine bins can suppress higher population cumulants.', '',
+        'Centrality uses seeded random ties, the shared 0–80% bins, and unit-score '
+        'event-weighted CBWC. Ratios are computed after averaging cumulants. These '
+        'are simulation diagnostics and do not establish improvement in real data.']
+    (out / 'report.md').write_text('\n'.join(lines) + '\n')
 
 
 def main():
@@ -148,7 +130,7 @@ def main():
     q = quantities(measured)
     bq = quantities(boot)
     errors = bq.std(axis=0, ddof=1)
-    draw(q, errors, 'cumulants', 'RefMult-only models | proton cumulants with unit-score CBWC\n125,000 held-out events; conditional bootstrap errors')
+    draw(q, errors, 'cumulants', f'RefMult-only models | proton cumulants with unit-score CBWC\n{len(test):,} held-out events; conditional bootstrap errors')
     delta = q - q[0]
     delta_error = (bq - bq[:, :1]).std(axis=0, ddof=1)
     draw(delta, delta_error, 'differences', 'Difference from true-Npart centrality | paired bootstrap errors', True)
@@ -199,6 +181,8 @@ def main():
 
     data.save_events(data.data_dir/'processed/refmult_only_events.npz',
                      event_id=events['event_id'], npart=events['npart'], refmult=events['refmult'],
+                     sqrt_sNN=events['sqrt_sNN'], inelastic_only=events['inelastic_only'],
+                     n_source_events=events['n_source_events'], source_mtime=events['source_mtime'],
                      protons=events['protons'], train=train, test=test, source=events['source'])
     data.save_events(data.data_dir/'predictions/refmult_only.npz', event_id=events['event_id'][test],
                      protons=protons, source=events['source'], **scores)
@@ -209,6 +193,8 @@ def main():
                      shared_refmult_class_and_fine_bootstrap=np.array(shared_ref_fine_boot),
                      centrality_edges=centrality_edges, names=np.array(names))
     report = dict(n_events=len(x), n_train=len(train), n_test=len(test), seed=seed,
+                  n_source_events=int(events['n_source_events']), inelastic_only=True,
+                  sqrt_sNN_assumed=float(events['sqrt_sNN']),
                   centrality_tie_seed=12345,
                   n_bootstrap=n_bootstrap, features=['refmult'], metrics=metrics,
                   class_agreement_with_refmult=membership, occupancy=occupancy, warnings=messages,
@@ -216,6 +202,7 @@ def main():
                   bootstrap='Paired event resampling; trained models and observed centrality membership fixed.',
                   cbwc='floor(score), width=1; control uses integer RefMult bins for non-truth estimators.')
     (out/'metrics.json').write_text(json.dumps(report, indent=2)+'\n')
+    write_report(report)
     print(json.dumps({k:report[k] for k in ['metrics','class_agreement_with_refmult','warnings']}, indent=2), flush=True)
     print('Saved results:', out, flush=True)
 

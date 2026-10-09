@@ -1,7 +1,8 @@
 import unittest
 import numpy as np
 from analysis.cumulants import (cumulants, cbwc, compare_estimators,
-                                compare_estimators_common_classes)
+                                compare_estimators_common_classes, prepare_groups,
+                                grouped_cbwc, quantities, plot_cumulants)
 from analysis.centrality import select_centrality
 from analysis.data import split_events
 
@@ -57,6 +58,36 @@ class AnalysisTests(unittest.TestCase):
     def test_invalid_width(self):
         with self.assertRaises(ValueError):
             cbwc([1], [1], [[True]], fine_width=0)
+
+    def test_grouped_cbwc_matches_direct_and_weighted_resample(self):
+        observable = np.array([0, 1, 2, 10, 11, 12], dtype=float)
+        score = np.array([0, 0, 1, 1, 2, 2], dtype=float)
+        masks = [np.array([1, 1, 1, 0, 0, 0], dtype=bool),
+                 np.array([0, 0, 0, 1, 1, 1], dtype=bool)]
+        groups = prepare_groups(observable, score, masks)
+        weights = np.array([1, 2, 1, 0, 1, 2])
+        expanded = np.repeat(np.arange(len(observable)), weights)
+        direct = cbwc(observable[expanded], score[expanded],
+                      [mask[expanded] for mask in masks])
+        np.testing.assert_allclose(grouped_cbwc(groups, weights), direct)
+
+    def test_quantities_adds_cumulant_ratios(self):
+        values = np.array([[1.0, 2.0, 6.0, 8.0]])
+        np.testing.assert_allclose(quantities(values), [[1, 2, 6, 8, 3, 4]])
+
+    def test_bootstrap_class_with_no_weight_returns_nan(self):
+        groups = prepare_groups([0, 2, 3], [1, 1, 2],
+                                [np.array([True, True, False])])
+        self.assertTrue(np.isnan(grouped_cbwc(groups, [0, 0, 1])).all())
+
+    def test_notebook_dictionary_plot_api(self):
+        import matplotlib
+        matplotlib.use('Agg')
+        import matplotlib.pyplot as plt
+        values = np.array([[1, 2, 6, 8], [2, 3, 12, 15]])
+        fig, axes = plot_cumulants({'True Npart': values}, [0, 50, 100])
+        np.testing.assert_allclose(axes[5].lines[0].get_ydata(), [4, 5])
+        plt.close(fig)
 
 
 if __name__ == '__main__':

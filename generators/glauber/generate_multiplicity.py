@@ -11,10 +11,14 @@ npart, ncoll, b = nbd.load_glauber_events(output_dir)
 with uproot.open(root_file) as file:
     refmult3 = file['urqmd']['mul'].array(library='np')
 
-alpha, mu, k = nbd.fit_nbd(refmult3, npart, ncoll).x
+fit = nbd.fit_nbd(refmult3, npart, ncoll)
+if not fit.success:
+    raise RuntimeError(f'NBD fit failed: {fit.message}')
+alpha, mu, k = fit.x
 multiplicity = nbd.generate_nbd_multiplicity(npart, ncoll, alpha, mu, k)
 
 np.savez(
     output_dir / 'complete_glauber_output.npz',
     Npart=npart, Ncoll=ncoll, b=b, multiplicity=multiplicity,
+    alpha=alpha, mu=mu, k=k, seed=12345, fit_loss=fit.fun,
 )

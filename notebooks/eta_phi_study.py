@@ -15,27 +15,25 @@ import matplotlib.pyplot as plt
 project_dir = path.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(project_dir))
 from analysis import data
-from analysis.centrality import select_centrality
-from analysis.cumulants import compare_estimators, compare_estimators_common_classes, cbwc
+from analysis.centrality import select_centrality, DEFAULT_CENTRALITY_EDGES
+from analysis.cumulants import (compare_estimators, compare_estimators_common_classes, cbwc,
+                                prepare_groups, grouped_cbwc, quantities, plot_cumulants)
+from analysis.plotting import save_figure
 from analysis.performance import cbwc_errors
 from models import mlp, bdt
-from notebooks import refmult_only_study as baseline
 
 n_events = 250_000
 seed = 12345
 n_bootstrap = 100
-edges = baseline.centrality_edges
-labels = baseline.labels
+edges = DEFAULT_CENTRALITY_EDGES
+labels = [f'{lo:g}-{hi:g}%' for lo, hi in zip(edges[:-1], edges[1:])]
 out = data.data_dir / 'results/eta_phi'
 model_names = ['MLP RefMult', 'BDT RefMult', 'MLP eta', 'BDT eta', 'MLP eta+phi', 'BDT eta+phi']
 colors = ['#b75b19', '#238b45', '#de9d51', '#80b68b', '#c23b22', '#007a65']
 
 
 def savefig(fig, name):
-    fig.tight_layout()
-    for suffix in ['png', 'pdf']:
-        fig.savefig(out / suffix / f'{name}.{suffix}', dpi=180)
-    plt.close(fig)
+    save_figure(fig, out, name)
 
 
 def save_csv(name, rows):
@@ -82,6 +80,7 @@ def main():
     events = data.load_urqmd(n_events=n_events, include_phi=True, phi_seed=seed)
     train, test = data.split_events(len(events['npart']), test_fraction=.5, seed=seed)
     old = data.load_events(data.data_dir/'processed/refmult_only_events.npz')
+    data.require_current_acceptance(old)
     for name in ['npart', 'refmult', 'protons', 'event_id']:
         np.testing.assert_array_equal(events[name], old[name])
     np.testing.assert_array_equal(train, old['train'])
@@ -123,20 +122,20 @@ def main():
 
     main_names = ['True Npart', 'RefMult', 'MLP eta+phi', 'BDT eta+phi']
     selections = {name: select_centrality(score, edges) for name, score in scores.items()}
-    groups = {name: baseline.prepare_groups(protons, scores[name], selections[name].masks)
+    groups = {name: prepare_groups(protons, scores[name], selections[name].masks)
               for name in main_names}
     ref_masks = selections['RefMult'].masks
-    shared_class_groups = {name: baseline.prepare_groups(protons, scores[name], ref_masks)
+    shared_class_groups = {name: prepare_groups(protons, scores[name], ref_masks)
                            for name in main_names}
-    shared_ref_fine_groups = {name: baseline.prepare_groups(protons, scores['RefMult'], ref_masks)
+    shared_ref_fine_groups = {name: prepare_groups(protons, scores['RefMult'], ref_masks)
                               for name in main_names}
     weights = np.ones(len(test))
-    measured = np.array([baseline.grouped_cbwc(groups[name], weights) for name in main_names])
+    measured = np.array([grouped_cbwc(groups[name], weights) for name in main_names])
     direct = compare_estimators(protons, {name:scores[name] for name in main_names}, edges)
     for i, name in enumerate(main_names):
         np.testing.assert_allclose(measured[i], direct[name], atol=1e-7, rtol=1e-9)
-    shared_class_measured = np.array([baseline.grouped_cbwc(shared_class_groups[name], weights) for name in main_names])
-    shared_ref_fine_measured = np.array([baseline.grouped_cbwc(shared_ref_fine_groups[name], weights) for name in main_names])
+    shared_class_measured = np.array([grouped_cbwc(shared_class_groups[name], weights) for name in main_names])
+    shared_ref_fine_measured = np.array([grouped_cbwc(shared_ref_fine_groups[name], weights) for name in main_names])
     shared_direct = compare_estimators_common_classes(
         protons, {name: scores[name] for name in main_names}, scores['RefMult'], edges)
     for i, name in enumerate(main_names):
@@ -158,29 +157,34 @@ def main():
     for b in range(n_bootstrap):
         index = rng.integers(0, len(test), len(test))
         weights = np.bincount(index, minlength=len(test))
-        replica = np.array([baseline.grouped_cbwc(groups[name], weights) for name in main_names])
+        replica = np.array([grouped_cbwc(groups[name], weights) for name in main_names])
         if b == 0:
             for i, name in enumerate(main_names):
                 expected = cbwc(protons[index], scores[name][index], [mask[index] for mask in selections[name].masks])
                 np.testing.assert_allclose(replica[i], expected, atol=1e-7, rtol=1e-8)
         boot.append(replica)
-        shared_class_boot.append(np.array([baseline.grouped_cbwc(shared_class_groups[name], weights) for name in main_names]))
-        shared_ref_fine_boot.append(np.array([baseline.grouped_cbwc(shared_ref_fine_groups[name], weights) for name in main_names]))
+        shared_class_boot.append(np.array([grouped_cbwc(shared_class_groups[name], weights) for name in main_names]))
+        shared_ref_fine_boot.append(np.array([grouped_cbwc(shared_ref_fine_groups[name], weights) for name in main_names]))
         perf_boot.append(performance(weights))
         own_boot.append(performance(weights, own=True))
         if (b+1) % 20 == 0:
             print(f'Bootstrap {b+1}/{n_bootstrap}', flush=True)
     boot, shared_class_boot, shared_ref_fine_boot, perf_boot, own_boot = map(
         np.array, [boot, shared_class_boot, shared_ref_fine_boot, perf_boot, own_boot])
-    q, bq = baseline.quantities(measured), baseline.quantities(boot)
-    baseline.out = out
-    baseline.names = main_names
-    baseline.draw(q, bq.std(axis=0, ddof=1), 'cumulants', 'RefMult + eta + phi | proton cumulants with unit-score CBWC\n125,000 held-out events; conditional bootstrap errors')
-    baseline.draw(q-q[0], (bq-bq[:, :1]).std(axis=0, ddof=1), 'differences', 'Differences from true-Npart centrality | paired bootstrap errors', True)
-    baseline.draw(baseline.quantities(shared_class_measured), baseline.quantities(shared_class_boot).std(axis=0, ddof=1),
-                  'common_refmult_classes', 'Shared RefMult broad classes; each estimator uses its own fine score')
-    baseline.draw(baseline.quantities(shared_ref_fine_measured), baseline.quantities(shared_ref_fine_boot).std(axis=0, ddof=1),
-                  'common_refmult_classes_and_fine_bins', 'Shared RefMult broad classes and RefMult fine bins')
+    q, bq = quantities(measured), quantities(boot)
+    for values, errors, filename, title, differences in [
+        (q, bq.std(axis=0, ddof=1), 'cumulants',
+         f'RefMult + eta + phi | proton cumulants with unit-score CBWC\n{len(test):,} held-out events; conditional bootstrap errors', False),
+        (q-q[0], (bq-bq[:, :1]).std(axis=0, ddof=1), 'differences',
+         'Differences from true-Npart centrality | paired bootstrap errors', True),
+        (quantities(shared_class_measured), quantities(shared_class_boot).std(axis=0, ddof=1),
+         'common_refmult_classes', 'Shared RefMult classes; estimator-specific fine score', False),
+        (quantities(shared_ref_fine_measured), quantities(shared_ref_fine_boot).std(axis=0, ddof=1),
+         'common_refmult_classes_and_fine_bins', 'Shared RefMult classes and RefMult fine bins', False),
+    ]:
+        fig, _ = plot_cumulants(values, edges, errors=errors, names=main_names,
+                                differences=differences, title=title)
+        save_figure(fig, out, filename)
     draw_performance(perf, perf_boot.std(axis=0, ddof=1), 'performance_common', 'Common RefMult centrality classes | event-weighted fine-bin errors')
     draw_performance(own_perf, own_boot.std(axis=0, ddof=1), 'performance_own', 'Each model\'s own centrality classes | event-weighted fine-bin errors')
     gain = np.array([perf[0]-perf[4], perf[1]-perf[5]])
@@ -236,6 +240,8 @@ def main():
     data.save_events(data.data_dir/'processed/eta_phi_events.npz', **events, train=train, test=test)
     data.save_events(data.data_dir/'predictions/eta_phi.npz', event_id=events['event_id'][test], protons=protons, **scores)
     summary=dict(metrics=metrics, warnings=warning_messages, n_events=len(x_ref), n_train=len(train), n_test=len(test),
+                 n_source_events=int(events['n_source_events']), inelastic_only=True,
+                 sqrt_sNN_assumed=float(events['sqrt_sNN']),
                  seed=seed, centrality_tie_seed=12345, n_bootstrap=n_bootstrap, phi_seed=seed, eta_edges=events['eta_edges'].tolist(),
                  phi_edges=events['phi_edges'].tolist(), source=str(events['source']),
                  features='RefMult + 12 eta counts + 12 randomly event-rotated phi counts; charged pions/kaons only',
@@ -251,7 +257,7 @@ def write_report(summary, rows):
            '## Setup', '',
            f"First {summary['n_events']:,} UrQMD events; {summary['n_train']:,} train / {summary['n_test']:,} test, seed {seed}. The event IDs, split, observables, and scalar-model predictions match the RefMult-only study exactly.", '',
            'Inputs: RefMult; RefMult + 12 eta-bin counts; RefMult + 12 eta-bin and 12 phi-bin counts. Eta bins cover 0–2.4 in the lab, phi bins cover -pi–pi. The counts in each distribution sum to RefMult. A common random phi rotation is applied to every track within each event (seed 12345), preserving relative angles without exposing a fixed simulation orientation. These are separate one-dimensional distributions, not a joint eta–phi histogram.', '',
-           'RefMult cuts: charged pions/kaons, pT > 0.06 GeV, 0 < eta_lab < 2.4 with the existing 3.5 GeV boost. Proton observable: pid=2212, 0.4 < pT < 2.0 GeV, -0.5 < y_CM < 0.', '',
+           'RefMult cuts: charged pions/kaons, pT > 0.06 GeV, 0 < eta_lab < 2.4 with the 3.9 GeV boost. Proton observable: pid=2212, 0.4 < pT < 2.0 GeV, -0.5 < y_CM < 0.', '',
            'MLP: StandardScaler fitted on training data, hidden layers (64,32), early stopping, max 300 iterations. BDT: HistGradientBoostingRegressor, max 300 iterations, max 15 leaves. Same settings for all feature sets; no test-set tuning. Scalar baselines reuse the saved RefMult-only models.', '',
            '![Input distributions](png/input_distributions.png)', '',
            'The plot shows class-averaged input histograms; the models receive the individual event histograms.', '',

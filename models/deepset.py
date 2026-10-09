@@ -19,11 +19,11 @@ class DeepSet(nn.Module):
 
 
 def train(events, targets, event_counts=None, histogram_weight=0.0, epochs=30,
-          batch_size=2048, seed=12345):
+          batch_size=2048, seed=12345, verbose=False):
     """Train on a list of variable-length particle arrays.
 
     ``events`` contains accepted pion/kaon features only. The optional penalty
-    matches soft global Npart histograms in each minibatch.
+    compares representative random minibatches with the full training soft CDF.
     """
     torch.manual_seed(seed)
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -46,10 +46,13 @@ def train(events, targets, event_counts=None, histogram_weight=0.0, epochs=30,
     count_mean, count_scale = event_counts.mean(), event_counts.std()
     if count_scale == 0: count_scale = 1
     event_counts = (event_counts - count_mean) / count_scale
-    for _ in range(epochs):
-        # Bucket by set size so one unusually high-multiplicity event does not
-        # force every event in a random batch to be padded to the same length.
-        order = np.argsort(event_counts)
+    model.training_history = []
+    for epoch in range(epochs):
+        mse_total = 0.0
+        # Every batch must represent the full event population for a global CDF
+        # penalty. Multiplicity-sorted batches instead constrain narrow classes
+        # toward the global distribution and conflict with the regression loss.
+        order = rng.permutation(len(events))
         batches = [order[i:i + batch_size] for i in range(0, len(order), batch_size)]
         rng.shuffle(batches)
         for indices in batches:
@@ -71,6 +74,11 @@ def train(events, targets, event_counts=None, histogram_weight=0.0, epochs=30,
                 predicted_cdf = soft_cdf(prediction, centers)
                 loss = mse + histogram_weight * torch.mean((predicted_cdf-target_cdf)**2) * 20
             optimizer.zero_grad(); loss.backward(); optimizer.step()
+            mse_total += float(mse.detach()) * len(indices)
+        training_mse = mse_total / len(events)
+        model.training_history.append(dict(epoch=epoch+1, batch_averaged_mse=training_mse))
+        if verbose:
+            print(f'DeepSets epoch {epoch+1}/{epochs}: normalized training MSE={training_mse:.5f}', flush=True)
     model.register_buffer('input_mean', torch.tensor(mean, dtype=torch.float32))
     model.register_buffer('input_scale', torch.tensor(scale, dtype=torch.float32))
     model.register_buffer('count_mean', torch.tensor(count_mean, dtype=torch.float32))
@@ -83,6 +91,7 @@ def train(events, targets, event_counts=None, histogram_weight=0.0, epochs=30,
 def predict(model, events, event_counts=None, batch_size=2048):
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     model = model.to(device)
+    model.eval()
     output = []
     for start in range(0, len(events), batch_size):
         subset = events[start:start+batch_size]

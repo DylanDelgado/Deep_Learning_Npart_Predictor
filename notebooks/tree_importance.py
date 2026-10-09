@@ -13,6 +13,7 @@ import matplotlib.pyplot as plt
 project_dir = path.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(project_dir))
 from analysis import data
+from analysis.plotting import save_figure
 
 seed = 2026
 n_sample = 20_000
@@ -26,16 +27,14 @@ def errors(truth, prediction):
 
 
 def savefig(fig, name):
-    fig.tight_layout()
-    for suffix in ['png','pdf']:
-        fig.savefig(out/suffix/f'{name}.{suffix}', dpi=180)
-    plt.close(fig)
+    save_figure(fig, out, name)
 
 
 def main():
     for suffix in ['png','pdf']:
         (out/suffix).mkdir(parents=True, exist_ok=True)
     events=data.load_events(data.data_dir/'processed/eta_phi_events.npz')
+    data.require_current_acceptance(events)
     x=np.column_stack([events['refmult'],events['features'],events['phi_features']])
     model=joblib.load(data.data_dir/'models/eta_phi/bdt_eta_phi.joblib')
     rng=np.random.default_rng(seed)

@@ -44,10 +44,21 @@ not trained MLP/BDT code. Both baselines predict Npart from twelve lab eta-bin
 counts of accepted pions and kaons. The input counts sum to RefMult. Model tuning
 and feature studies remain future analysis work.
 
-The shared UrQMD loader preserves the notebook cuts at sqrt(sNN) = 3.5 GeV:
+The shared UrQMD loader uses sqrt(sNN) = 3.9 GeV, matching the generator:
 
 - RefMult: charged pions and kaons, pT > 0.06 GeV, 0 < eta_lab < 2.4 after the CM-to-lab boost.
 - Proton observable: pid = 2212, 0.4 < pT < 2.0 GeV, -0.5 < y_CM < 0.
+
+New analyses select `Npart > 0` before splitting or ranking events. `n_events`
+limits ROOT entries read before that selection; event IDs retain the original
+entry indices. Set `inelastic_only=False` only to reproduce the legacy sample.
+The standalone DeepSets loader applies the same selection to its existing cache.
+
+The shared and DeepSets loaders now use a 3.9 GeV boost. Historical analyses used
+3.5 GeV; their features, models, and plots need regeneration. DeepSets and the
+volume-response notebook use new cache keys, and studies reject reuse of legacy
+model inputs. Legacy ROOT files do not store collision energy; 3.9 GeV is the
+chosen analysis setting matching the generator, rather than ROOT metadata.
 
 Event IDs are ROOT entry indices within the saved source file, not global IDs
 across independent files. Saved processed data includes the source path, energy,
@@ -115,7 +126,8 @@ python -m unittest discover -s tests -v
 ## RefMult-only baseline study
 
 Run `python notebooks/refmult_only_study.py` to train MLP and BDT using only
-RefMult, with a shared 125,000-event test sample and paired bootstrap CBWC plots.
+RefMult, reading up to 250,000 ROOT entries and splitting the retained inelastic
+events equally for training and held-out paired-bootstrap CBWC plots.
 The completed study and interpretation are in
 [`data/results/refmult_only/report.md`](data/results/refmult_only/report.md).
 
@@ -149,8 +161,18 @@ permutation rankings, fixed-RefMult histogram-group controls, and a diagnostic
 
 Run `python notebooks/deepset_study.py` to compare DeepSets and MLP estimators,
 each with and without a global Npart-distribution penalty, against RefMult and
-true Npart. The default run uses 500,000 events, a 50/50 train/test split, and
+true Npart. The default run reads 500,000 ROOT entries, retains inelastic events,
+uses a 50/50 train/test split, and
 200 paired event-bootstrap replicas for cumulant uncertainties. Selected input
 events are cached under `data/processed/`; plots and the report go under
 `data/results/deepset/`. Training uses CUDA when available and otherwise falls
 back to CPU.
+
+## Credibility audit
+
+Read [CREDIBILITY_REPORT.md](CREDIBILITY_REPORT.md) for verified results,
+implementation fixes, and unresolved physical/statistical limitations. Run
+`python notebooks/audit_results.py` to reproduce the saved-result checks;
+the numerical audit is written to `data/results/credibility_audit/checks.json`.
+Historical plots require regeneration with the 3.9 GeV boost and corrected
+event selection before interpreting model-performance rankings.

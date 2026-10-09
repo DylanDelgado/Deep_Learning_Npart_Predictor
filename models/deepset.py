@@ -1,6 +1,7 @@
 import numpy as np
 import torch
 from torch import nn
+from models.distribution import soft_cdf
 
 
 class DeepSet(nn.Module):
@@ -38,6 +39,8 @@ def train(events, targets, event_counts=None, histogram_weight=0.0, epochs=30,
     target_mean, target_scale = target_values.mean(), target_values.std()
     if target_scale == 0: target_scale = 1
     target_values = (target_values-target_mean)/target_scale
+    global_target = torch.tensor(target_values, dtype=torch.float32, device=device)
+    target_cdf = soft_cdf(global_target, centers, chunk_size=8192) if histogram_weight else None
     event_counts = np.asarray([len(event) for event in events] if event_counts is None else event_counts,
                               dtype=np.float32)
     count_mean, count_scale = event_counts.mean(), event_counts.std()
@@ -63,8 +66,9 @@ def train(events, targets, event_counts=None, histogram_weight=0.0, epochs=30,
             mse = torch.mean((prediction - y) ** 2)
             loss = mse
             if histogram_weight:
-                predicted_cdf = torch.sigmoid((centers[None, :] - prediction[:, None]) / 0.08).mean(0)
-                target_cdf = torch.sigmoid((centers[None, :] - y[:, None]) / 0.08).mean(0)
+                # Each prediction batch is compared with the fixed full-training
+                # target CDF, not the target distribution in that same batch.
+                predicted_cdf = soft_cdf(prediction, centers)
                 loss = mse + histogram_weight * torch.mean((predicted_cdf-target_cdf)**2) * 20
             optimizer.zero_grad(); loss.backward(); optimizer.step()
     model.register_buffer('input_mean', torch.tensor(mean, dtype=torch.float32))

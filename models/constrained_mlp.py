@@ -1,6 +1,7 @@
 import numpy as np
 import torch
 from torch import nn
+from models.distribution import soft_cdf
 
 
 class Network(nn.Module):
@@ -31,17 +32,20 @@ def train(features, npart, histogram_weight=0.2, epochs=60, batch_size=2048, see
     target = torch.tensor(y, device=device)
     generator = torch.Generator().manual_seed(seed)
     centers = torch.linspace(-4, 4, 161, dtype=torch.float32, device=device)
+    target_cdf = soft_cdf(target, centers, chunk_size=8192) if histogram_weight else None
     for _ in range(epochs):
         order = torch.randperm(len(x), generator=generator)
         for start in range(0, len(x), batch_size):
             index = order[start:start + batch_size]
             prediction = model(torch.tensor(x[index], device=device))
             mse = torch.mean((prediction - target[index]) ** 2)
-            # Soft histogram moments over each batch approximate the global shape.
-            predicted_cdf = torch.sigmoid((centers[None, :] - prediction[:, None]) / 0.08).mean(0)
-            target_cdf = torch.sigmoid((centers[None, :] - target[index, None]) / 0.08).mean(0)
-            histogram_penalty = torch.mean((predicted_cdf - target_cdf) ** 2)
-            loss = mse + histogram_weight * histogram_penalty * 20
+            loss = mse
+            if histogram_weight:
+                # The prediction minibatch estimates the predicted global CDF;
+                # compare it with one fixed CDF from all training targets.
+                predicted_cdf = soft_cdf(prediction, centers)
+                histogram_penalty = torch.mean((predicted_cdf - target_cdf) ** 2)
+                loss = mse + histogram_weight * histogram_penalty * 20
             optimizer.zero_grad(); loss.backward(); optimizer.step()
     model.register_buffer('input_mean', torch.tensor(mean, dtype=torch.float32))
     model.register_buffer('input_scale', torch.tensor(scale, dtype=torch.float32))

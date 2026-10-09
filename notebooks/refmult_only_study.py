@@ -16,7 +16,7 @@ project_dir = path.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(project_dir))
 from analysis import data
 from analysis.centrality import select_centrality
-from analysis.cumulants import compare_estimators
+from analysis.cumulants import compare_estimators, compare_estimators_common_classes
 from models import mlp, bdt
 
 n_events = 250_000
@@ -115,23 +115,33 @@ def main():
     selections = {name: select_centrality(scores[name], centrality_edges) for name in names}
     groups = {name: prepare_groups(protons, scores[name], selections[name].masks) for name in names}
     # Control: use the same integer-RefMult CBWC bins for each non-truth estimator.
-    common = {name: prepare_groups(protons, scores['RefMult'], selections[name].masks)
-              for name in names[1:]}
+    ref_masks = selections['RefMult'].masks
+    common_own_fine = {name: prepare_groups(protons, scores[name], ref_masks)
+                       for name in names}
+    common_ref_fine = {name: prepare_groups(protons, scores['RefMult'], ref_masks)
+                       for name in names}
     weights = np.ones(len(test))
     measured = np.array([grouped_cbwc(groups[name], weights) for name in names])
     direct = compare_estimators(protons, scores, centrality_edges, fine_width=1)
     for i, name in enumerate(names):
         np.testing.assert_allclose(measured[i], direct[name], rtol=1e-9, atol=1e-7)
-    common_measured = np.array([measured[0]] + [grouped_cbwc(common[name], weights) for name in names[1:]])
+    shared_class_measured = np.array([grouped_cbwc(common_own_fine[name], weights) for name in names])
+    shared_ref_fine_measured = np.array([grouped_cbwc(common_ref_fine[name], weights) for name in names])
+    shared_direct = compare_estimators_common_classes(
+        protons, scores, scores['RefMult'], centrality_edges, fine_width=1)
+    for i, name in enumerate(names):
+        np.testing.assert_allclose(shared_class_measured[i], shared_direct[name], rtol=1e-9, atol=1e-7)
 
     rng = np.random.default_rng(seed + 1)
     boot = []
-    common_boot = []
+    shared_class_boot = []
+    shared_ref_fine_boot = []
     for b in range(n_bootstrap):
         weights = np.bincount(rng.integers(0, len(test), len(test)), minlength=len(test))
         replica = np.array([grouped_cbwc(groups[name], weights) for name in names])
         boot.append(replica)
-        common_boot.append(np.array([replica[0]] + [grouped_cbwc(common[name], weights) for name in names[1:]]))
+        shared_class_boot.append(np.array([grouped_cbwc(common_own_fine[name], weights) for name in names]))
+        shared_ref_fine_boot.append(np.array([grouped_cbwc(common_ref_fine[name], weights) for name in names]))
         if (b + 1) % 20 == 0:
             print(f'Bootstrap {b + 1}/{n_bootstrap}', flush=True)
     boot = np.array(boot)
@@ -142,8 +152,10 @@ def main():
     delta = q - q[0]
     delta_error = (bq - bq[:, :1]).std(axis=0, ddof=1)
     draw(delta, delta_error, 'differences', 'Difference from true-Npart centrality | paired bootstrap errors', True)
-    draw(quantities(common_measured), quantities(np.array(common_boot)).std(axis=0, ddof=1),
-         'common_refmult_cbwc', 'Control: integer-RefMult CBWC for RefMult, MLP and BDT\nTrue Npart retains integer-Npart CBWC')
+    draw(quantities(shared_class_measured), quantities(np.array(shared_class_boot)).std(axis=0, ddof=1),
+         'common_refmult_classes', 'Shared RefMult broad classes; each estimator uses its own fine score')
+    draw(quantities(shared_ref_fine_measured), quantities(np.array(shared_ref_fine_boot)).std(axis=0, ddof=1),
+         'common_refmult_classes_and_fine_bins', 'Shared RefMult broad classes and RefMult fine bins')
 
     rows = []
     membership = {}
@@ -191,9 +203,13 @@ def main():
     data.save_events(data.data_dir/'predictions/refmult_only.npz', event_id=events['event_id'][test],
                      protons=protons, source=events['source'], **scores)
     data.save_events(out/'bootstrap.npz', cumulants=measured, bootstrap=boot,
-                     common_cumulants=common_measured, common_bootstrap=np.array(common_boot),
+                     shared_refmult_class_cumulants=shared_class_measured,
+                     shared_refmult_class_bootstrap=np.array(shared_class_boot),
+                     shared_refmult_class_and_fine_cumulants=shared_ref_fine_measured,
+                     shared_refmult_class_and_fine_bootstrap=np.array(shared_ref_fine_boot),
                      centrality_edges=centrality_edges, names=np.array(names))
     report = dict(n_events=len(x), n_train=len(train), n_test=len(test), seed=seed,
+                  centrality_tie_seed=12345,
                   n_bootstrap=n_bootstrap, features=['refmult'], metrics=metrics,
                   class_agreement_with_refmult=membership, occupancy=occupancy, warnings=messages,
                   source=str(events['source']), source_mtime=data.data_dir.joinpath('raw/urqmd/combined.root').stat().st_mtime,

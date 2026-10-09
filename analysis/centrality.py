@@ -1,8 +1,9 @@
 """Centrality selections and response plots for event-level Npart estimators.
 
 Centrality is defined by ranking the estimator from large to small: the events
-with the largest estimator values occupy the 0--5% bin.  The same event masks
-are then used to inspect the distribution of true Npart in each bin.
+with the largest estimator values occupy the 0--5% bin. Tied scores are
+reproducibly randomized so percentile membership does not follow input row
+order. The same event masks are then used to inspect true Npart in each bin.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import numpy as np
 DEFAULT_CENTRALITY_EDGES = np.array(
     [0.0, 5.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0]
 )
+DEFAULT_TIE_SEED = 12345
 
 
 def _vector(values, name):
@@ -37,26 +39,37 @@ def _edges(values):
     return values
 
 
-def centrality_percentile(estimator):
-    """Return each event's percentile after ranking large values as central.
+def centrality_percentile(estimator, tie_seed=DEFAULT_TIE_SEED):
+    """Return each event's percentile, randomizing tied values reproducibly.
 
-    A stable sort gives tied values an unambiguous event assignment and makes
-    the percentile bins contain the requested fractions as closely as the
-    finite sample allows.
+    Tied integer scores (especially RefMult and true Npart) cannot be split
+    scientifically by input row order. A seeded tie-break gives near-exact
+    percentile populations without making membership depend on file ordering.
+    The tie assignment is deterministic for a fixed event ordering and seed.
     """
     estimator = _vector(estimator, "estimator")
-    order = np.argsort(-estimator, kind="stable")
+    tie_order = np.random.default_rng(tie_seed).random(estimator.size)
+    order = np.lexsort((tie_order, -estimator))
     percentile = np.empty(estimator.size, dtype=float)
     percentile[order] = 100.0 * (np.arange(estimator.size) + 0.5) / estimator.size
     return percentile
 
 
 def centrality_cut_values(estimator, centrality_edges=DEFAULT_CENTRALITY_EDGES):
-    """Return estimator values at the requested percentile boundaries."""
+    """Return rank-boundary estimator values used by the stable selection.
+
+    With ties (common for integer multiplicities), a value cut alone cannot
+    reproduce exact percentile membership. The returned value is therefore a
+    diagnostic boundary; ``select_centrality(...).masks`` is authoritative.
+    """
     estimator = _vector(estimator, "estimator")
     edges = _edges(centrality_edges)
-    # An x% centrality boundary is the (100-x)th estimator percentile.
-    return np.quantile(estimator, 1.0 - edges / 100.0)
+    order = np.argsort(-estimator, kind="stable")
+    ranked = estimator[order]
+    rank_percentiles = 100.0 * (np.arange(estimator.size) + 0.5) / estimator.size
+    positions = np.searchsorted(rank_percentiles, edges, side="left")
+    positions = np.clip(positions, 0, estimator.size - 1)
+    return ranked[positions]
 
 
 @dataclass(frozen=True)
@@ -108,13 +121,14 @@ class CentralitySelection:
         return rows
 
 
-def select_centrality(estimator, centrality_edges=DEFAULT_CENTRALITY_EDGES):
-    """Build an exact rank-based centrality selection for an estimator."""
+def select_centrality(estimator, centrality_edges=DEFAULT_CENTRALITY_EDGES,
+                      tie_seed=DEFAULT_TIE_SEED):
+    """Build a reproducible rank-based selection with randomized tie breaks."""
     estimator = _vector(estimator, "estimator")
     edges = _edges(centrality_edges)
     return CentralitySelection(
         centrality_edges=edges.copy(),
-        percentiles=centrality_percentile(estimator),
+        percentiles=centrality_percentile(estimator, tie_seed=tie_seed),
         cut_values=centrality_cut_values(estimator, edges),
     )
 

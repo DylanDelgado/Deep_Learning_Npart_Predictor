@@ -54,13 +54,16 @@ across independent files. Saved processed data includes the source path, energy,
 feature bin edges, and train/test indices. Predictions use the same test-event
 order for every estimator, with no training events in the comparison.
 
-Centrality preserves the original descending stable-rank convention; equal
-scores are split in input order at percentile boundaries. Cumulants use population
-moments. CBWC weights fine-bin cumulants by their event counts; empty classes
-return NaN. The notebook explicitly sets fine-bin widths by estimator because a
-RefMult unit and an Npart unit are different. Sparse bins affect higher cumulants.
-The primary comparison estimates conditional statistical errors with paired
-event bootstraps; it does not apply volume-fluctuation corrections.
+Centrality ranks scores from high to low. Tied values are reproducibly
+randomized with a fixed seed so RefMult/Npart ties are not assigned by ROOT file
+row order. Reported cut values are rank boundaries; exact membership comes
+from the saved selection masks. Cumulants use population moments. CBWC weights
+fine-bin cumulants by event counts; empty classes return NaN. The primary
+cumulant plots use each estimator's own broad classes. Studies also save
+common-RefMult-class comparisons, separating broad-class membership from the
+fine-bin score used by CBWC. Paired event bootstraps estimate conditional
+statistical errors; they do not include boundary variation, retraining,
+finite-sample bias correction, or volume-fluctuation corrections.
 
 ## Generate data
 
@@ -123,7 +126,7 @@ keep numerical outputs beside the report.
 Every estimator experiment includes RefMult as the experimental reference,
 alongside true Npart and the learned estimators. Cumulant comparisons use the
 shared convention in `analysis/cumulants.py`: centrality edges 0–5, 5–10, then
-10%-wide bins through 70–80%; descending stable rank; population C1–C4;
+10%-wide bins through 70–80%; descending rank with seeded tie randomization; population C1–C4;
 C3/C2 and C4/C2; and event-weighted CBWC in unit-score fine bins. Reports must
 state any intentional deviation from this convention.
 

@@ -55,6 +55,28 @@ def compare_estimators(observable, estimators, centrality_edges=DEFAULT_CENTRALI
     return results
 
 
+def compare_estimators_common_classes(observable, estimators, class_estimator,
+                                      centrality_edges=DEFAULT_CENTRALITY_EDGES,
+                                      fine_width=1.0):
+    """Compare cumulants for identical broad-class event memberships.
+
+    Each estimator retains its own score for the CBWC fine bins. Use a common
+    ``fine_width`` or estimator-name mapping to control that part separately.
+    """
+    selection = select_centrality(class_estimator, centrality_edges)
+    observable = np.asarray(observable, dtype=float)
+    if observable.ndim != 1 or observable.size != selection.percentiles.size:
+        raise ValueError("observable and class_estimator must be aligned vectors.")
+    output = {}
+    for name, estimator in estimators.items():
+        estimator = np.asarray(estimator, dtype=float)
+        if estimator.shape != observable.shape:
+            raise ValueError(f"Estimator {name!r} is not aligned with observable.")
+        width = fine_width[name] if isinstance(fine_width, dict) else fine_width
+        output[name] = cbwc(observable, estimator, selection.masks, width)
+    return output
+
+
 def plot_cumulants(results, centrality_edges=DEFAULT_CENTRALITY_EDGES):
     import matplotlib.pyplot as plt
 

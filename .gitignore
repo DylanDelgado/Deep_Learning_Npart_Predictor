@@ -2,6 +2,7 @@
 # Python / Jupyter
 # ----------------------------
 __pycache__/
+.venv/
 *.pyc
 .ipynb_checkpoints/
 
@@ -11,6 +12,7 @@ __pycache__/
 # Editor / local machine files
 # ----------------------------
 .vscode/
+!.vscode/settings.json
 .DS_Store
 
 # ----------------------------

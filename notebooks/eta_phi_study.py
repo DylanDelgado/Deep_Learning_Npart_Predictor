@@ -16,7 +16,7 @@ project_dir = path.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(project_dir))
 from analysis import data
 from analysis.centrality import select_centrality
-from analysis.cumulants import compare_estimators, cbwc
+from analysis.cumulants import compare_estimators, compare_estimators_common_classes, cbwc
 from analysis.performance import cbwc_errors
 from models import mlp, bdt
 from notebooks import refmult_only_study as baseline
@@ -125,14 +125,22 @@ def main():
     selections = {name: select_centrality(score, edges) for name, score in scores.items()}
     groups = {name: baseline.prepare_groups(protons, scores[name], selections[name].masks)
               for name in main_names}
-    common_groups = {name: baseline.prepare_groups(protons, scores['RefMult'], selections[name].masks)
-                     for name in main_names[1:]}
+    ref_masks = selections['RefMult'].masks
+    shared_class_groups = {name: baseline.prepare_groups(protons, scores[name], ref_masks)
+                           for name in main_names}
+    shared_ref_fine_groups = {name: baseline.prepare_groups(protons, scores['RefMult'], ref_masks)
+                              for name in main_names}
     weights = np.ones(len(test))
     measured = np.array([baseline.grouped_cbwc(groups[name], weights) for name in main_names])
     direct = compare_estimators(protons, {name:scores[name] for name in main_names}, edges)
     for i, name in enumerate(main_names):
         np.testing.assert_allclose(measured[i], direct[name], atol=1e-7, rtol=1e-9)
-    common_measured = np.array([measured[0]] + [baseline.grouped_cbwc(common_groups[name], weights) for name in main_names[1:]])
+    shared_class_measured = np.array([baseline.grouped_cbwc(shared_class_groups[name], weights) for name in main_names])
+    shared_ref_fine_measured = np.array([baseline.grouped_cbwc(shared_ref_fine_groups[name], weights) for name in main_names])
+    shared_direct = compare_estimators_common_classes(
+        protons, {name: scores[name] for name in main_names}, scores['RefMult'], edges)
+    for i, name in enumerate(main_names):
+        np.testing.assert_allclose(shared_class_measured[i], shared_direct[name], atol=1e-7, rtol=1e-9)
 
     def performance(weights, own=False):
         return np.array([cbwc_errors(scores[name]-truth,
@@ -145,7 +153,7 @@ def main():
     for i, name in enumerate(model_names):
         for j, mask in enumerate(selections['RefMult'].masks):
             np.testing.assert_allclose(perf[i,j,0], abs(scores[name][mask]-truth[mask]).mean())
-    boot, common_boot, perf_boot, own_boot = [], [], [], []
+    boot, shared_class_boot, shared_ref_fine_boot, perf_boot, own_boot = [], [], [], [], []
     rng = np.random.default_rng(seed+1)
     for b in range(n_bootstrap):
         index = rng.integers(0, len(test), len(test))
@@ -156,19 +164,23 @@ def main():
                 expected = cbwc(protons[index], scores[name][index], [mask[index] for mask in selections[name].masks])
                 np.testing.assert_allclose(replica[i], expected, atol=1e-7, rtol=1e-8)
         boot.append(replica)
-        common_boot.append(np.array([replica[0]] + [baseline.grouped_cbwc(common_groups[name], weights) for name in main_names[1:]]))
+        shared_class_boot.append(np.array([baseline.grouped_cbwc(shared_class_groups[name], weights) for name in main_names]))
+        shared_ref_fine_boot.append(np.array([baseline.grouped_cbwc(shared_ref_fine_groups[name], weights) for name in main_names]))
         perf_boot.append(performance(weights))
         own_boot.append(performance(weights, own=True))
         if (b+1) % 20 == 0:
             print(f'Bootstrap {b+1}/{n_bootstrap}', flush=True)
-    boot, common_boot, perf_boot, own_boot = map(np.array, [boot, common_boot, perf_boot, own_boot])
+    boot, shared_class_boot, shared_ref_fine_boot, perf_boot, own_boot = map(
+        np.array, [boot, shared_class_boot, shared_ref_fine_boot, perf_boot, own_boot])
     q, bq = baseline.quantities(measured), baseline.quantities(boot)
     baseline.out = out
     baseline.names = main_names
     baseline.draw(q, bq.std(axis=0, ddof=1), 'cumulants', 'RefMult + eta + phi | proton cumulants with unit-score CBWC\n125,000 held-out events; conditional bootstrap errors')
     baseline.draw(q-q[0], (bq-bq[:, :1]).std(axis=0, ddof=1), 'differences', 'Differences from true-Npart centrality | paired bootstrap errors', True)
-    baseline.draw(baseline.quantities(common_measured), baseline.quantities(common_boot).std(axis=0, ddof=1),
-                  'common_refmult_cbwc', 'Control: integer-RefMult fine bins for RefMult and models\nTrue Npart retains integer-Npart fine bins')
+    baseline.draw(baseline.quantities(shared_class_measured), baseline.quantities(shared_class_boot).std(axis=0, ddof=1),
+                  'common_refmult_classes', 'Shared RefMult broad classes; each estimator uses its own fine score')
+    baseline.draw(baseline.quantities(shared_ref_fine_measured), baseline.quantities(shared_ref_fine_boot).std(axis=0, ddof=1),
+                  'common_refmult_classes_and_fine_bins', 'Shared RefMult broad classes and RefMult fine bins')
     draw_performance(perf, perf_boot.std(axis=0, ddof=1), 'performance_common', 'Common RefMult centrality classes | event-weighted fine-bin errors')
     draw_performance(own_perf, own_boot.std(axis=0, ddof=1), 'performance_own', 'Each model\'s own centrality classes | event-weighted fine-bin errors')
     gain = np.array([perf[0]-perf[4], perf[1]-perf[5]])
@@ -213,14 +225,18 @@ def main():
                 performance_rows.append(row)
     save_csv('cumulants.csv', rows)
     save_csv('performance.csv', performance_rows)
-    data.save_events(out/'bootstrap.npz', cumulants=measured, bootstrap=boot, common_cumulants=common_measured,
-                     common_bootstrap=common_boot, performance=perf, performance_bootstrap=perf_boot,
+    data.save_events(out/'bootstrap.npz', cumulants=measured, bootstrap=boot,
+                     shared_refmult_class_cumulants=shared_class_measured,
+                     shared_refmult_class_bootstrap=shared_class_boot,
+                     shared_refmult_class_and_fine_cumulants=shared_ref_fine_measured,
+                     shared_refmult_class_and_fine_bootstrap=shared_ref_fine_boot,
+                     performance=perf, performance_bootstrap=perf_boot,
                      own_performance=own_perf, own_bootstrap=own_boot, names=np.array(main_names),
                      model_names=np.array(model_names), centrality_edges=edges)
     data.save_events(data.data_dir/'processed/eta_phi_events.npz', **events, train=train, test=test)
     data.save_events(data.data_dir/'predictions/eta_phi.npz', event_id=events['event_id'][test], protons=protons, **scores)
     summary=dict(metrics=metrics, warnings=warning_messages, n_events=len(x_ref), n_train=len(train), n_test=len(test),
-                 seed=seed, n_bootstrap=n_bootstrap, phi_seed=seed, eta_edges=events['eta_edges'].tolist(),
+                 seed=seed, centrality_tie_seed=12345, n_bootstrap=n_bootstrap, phi_seed=seed, eta_edges=events['eta_edges'].tolist(),
                  phi_edges=events['phi_edges'].tolist(), source=str(events['source']),
                  features='RefMult + 12 eta counts + 12 randomly event-rotated phi counts; charged pions/kaons only',
                  std_npart=widths)
@@ -255,9 +271,11 @@ def write_report(summary, rows):
               '## Proton cumulants with CBWC', '',
               '![Cumulants](png/cumulants.png)', '',
               '![Differences from truth](png/differences.png)', '',
-              'Centrality uses descending stable ranks independently for each estimator, including input-order tie handling. Fine bins are floor(score), width one: RefMult units for RefMult, Npart units for truth/models. Population cumulants are event-weighted within each broad class. This difference in fine-bin definitions can affect apparent agreement.', '',
-              '![Common RefMult CBWC control](png/common_refmult_cbwc.png)', '',
-              'The control keeps each estimator’s broad classes but uses integer RefMult fine bins for RefMult and both eta+phi models. Truth retains integer-Npart bins.', '',
+              'Centrality uses descending ranks with seeded randomized ties, independently for each estimator in the primary plot. Fine bins are floor(score), width one. Population cumulants are event-weighted within each broad class.', '',
+              '![Shared RefMult classes](png/common_refmult_classes.png)', '',
+              'This comparison uses identical RefMult-defined broad-class memberships for true Npart, RefMult, and both eta+phi estimators, while each retains its own estimator score for unit-width CBWC fine bins.', '',
+              '![Shared RefMult classes and fine bins](png/common_refmult_classes_and_fine_bins.png)', '',
+              'This control uses identical RefMult-defined broad classes and integer RefMult fine bins for every estimator, including true Npart. This isolates changes due to broad-class membership from changes in the CBWC fine-bin score.', '',
               '![True Npart widths](png/npart_resolution.png)', '',
               '## Interpretation', '']
     for model in ['MLP','BDT']:
@@ -265,7 +283,7 @@ def write_report(summary, rows):
         lines.append(f"- {model}: adding eta+phi changes global MAE by {phi['mae']-ref['mae']:+.3f} and RMSE by {phi['rmse']-ref['rmse']:+.3f} Npart relative to RefMult only. Adding phi on top of eta changes MAE by {phi['mae']-eta['mae']:+.3f} and RMSE by {phi['rmse']-eta['rmse']:+.3f}. Negative changes mean improvement.")
     lines += ['', 'These are single-training-seed baseline results. Regression gains do not alone establish better fluctuation measurements; inspect true-Npart widths and cumulants together, with the common-fine-bin control.', '',
               '## Uncertainty and validation', '',
-              '100 paired event-bootstrap samples (seed 12346), with trained models, event rotations, and observed centrality memberships fixed. Bars show one bootstrap standard deviation. They exclude training-seed and centrality-boundary variation and do not correct finite-sample cumulant bias. No efficiency or volume-fluctuation corrections are applied.', '',
+              f"{summary['n_bootstrap']} paired event-bootstrap samples (seed 12346), with trained models and observed centrality memberships fixed. Bars show one bootstrap standard deviation. They exclude training-seed and centrality-boundary variation and do not correct finite-sample cumulant bias. No efficiency or volume-fluctuation corrections are applied.", '',
               'Both feature histograms sum exactly to RefMult for every event. Existing observables and splits match the prior study. Grouped cumulants match the direct CBWC implementation, and the first bootstrap sample matches explicit event resampling. The event-weighted MAE identity is checked on every common class.', '',
               'Training warnings: '+json.dumps(summary['warnings']), '',
               '## Files and reproduction', '',

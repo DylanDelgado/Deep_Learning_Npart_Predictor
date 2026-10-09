@@ -14,8 +14,8 @@ nucleus1 = nc.Nucleus(A=197, R=6.38, a=0.535)
 nucleus2 = nc.Nucleus(A=197, R=6.38, a=0.535)
 
 output_dir = (
-    path.Path(__file__).resolve().parent
-    / "glauber_output"
+    path.Path(__file__).resolve().parents[2]
+    / "data/raw/glauber"
     / f"worker_{worker_id:02d}_temporary"
 )
 

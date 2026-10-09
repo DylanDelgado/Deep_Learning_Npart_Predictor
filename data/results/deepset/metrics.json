@@ -1,0 +1,35 @@
+{
+  "n_events": 500000,
+  "n_train": 250000,
+  "n_test": 250000,
+  "epochs": 20,
+  "n_bootstrap": 200,
+  "regression": {
+    "RefMult lookup": {
+      "mae": 11.014160211202176,
+      "rmse": 15.837687159189045
+    },
+    "DeepSets": {
+      "mae": 11.539112139572143,
+      "rmse": 15.985504109831577
+    },
+    "DeepSets + global constraint": {
+      "mae": 11.834974096206665,
+      "rmse": 17.06879102789035
+    },
+    "MLP": {
+      "mae": 11.057176583496094,
+      "rmse": 15.869353644465777
+    },
+    "MLP + global constraint": {
+      "mae": 11.087171974029541,
+      "rmse": 15.871296071864933
+    }
+  },
+  "cdf_distance": {
+    "DeepSets": 0.0003162178766683292,
+    "DeepSets + global constraint": 0.0001047803157306733,
+    "MLP": 0.00013370064147630922,
+    "MLP + global constraint": 0.00013791523706733165
+  }
+}

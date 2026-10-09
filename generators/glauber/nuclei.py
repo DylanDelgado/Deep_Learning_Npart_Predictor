@@ -100,13 +100,8 @@ def generate_events(
     output_dir=None,
 ):
     """Generate Glauber geometry events and write one combined NPZ archive."""
-    if nucleus1.batch_size != nucleus2.batch_size:
-        raise ValueError("Both nuclei must use the same batch size")
-    if n_events <= 0:
-        raise ValueError("n_events must be positive")
-
     if output_dir is None:
-        output_dir = path.Path(__file__).resolve().parent / "glauber_output"
+        output_dir = path.Path(__file__).resolve().parents[2] / "data/raw/glauber"
     else:
         output_dir = path.Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)

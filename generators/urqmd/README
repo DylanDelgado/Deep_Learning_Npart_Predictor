@@ -1,0 +1,67 @@
+# UrQMD ROOT wrapper
+
+This directory contains a small C++/ROOT interface to the bundled UrQMD 4.0
+Fortran source.
+
+The large UrQMD equation-of-state tables under `urqmd-4.0/eosfiles/` are kept
+locally and excluded from Git. Restore these files from the matching UrQMD 4.0
+distribution before building or running the generator.
+
+## Requirements
+
+- GNU Make
+- `g++`
+- `gfortran`
+- ROOT (`root-config` must be on `PATH`)
+
+## Build
+
+```bash
+make
+```
+
+The executable is written to `_build/urqmd`.
+
+## Run once
+
+```bash
+make local-run EVENT_SEED=12345
+```
+
+The job runs in `../../data/raw/urqmd/run/`. Its ROOT files and `run.log` remain there.
+
+## Run several independent jobs
+
+```bash
+make local-parallel NUM=16 JOBS=8 EVENT_SEED=12345
+```
+
+This creates `../../data/raw/urqmd/runs/urqmd_0001`, `runs/urqmd_0002`, and so on. `NUM` controls
+the number of runs; `JOBS` controls concurrency. Seeds increase from
+`EVENT_SEED` by one for each run.
+
+Both run commands refuse to replace their corresponding previous `../../data/raw/urqmd/run/` or
+`../../data/raw/urqmd/runs/` output directory.
+
+## Collect ROOT files
+
+```bash
+make collect
+```
+
+This copies results to `../../data/raw/urqmd/roots/` while retaining both the run name and original
+event-block filename, for example `urqmd_0001_Event_8000.root`.
+
+## Simulation settings
+
+Edit `urqmd.cc` to change the event count, file split size, collision energy,
+impact parameter, projectile, target, or simulation time. Re-run `make` after
+editing it.
+
+## Clean generated files
+
+```bash
+make clean
+```
+
+`make clean` removes build products only and retains simulation data.

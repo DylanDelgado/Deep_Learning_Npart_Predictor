@@ -19,3 +19,7 @@ dependencies:
   - pytorch
   - uproot
   - awkward
+  - pandas
+  - scikit-learn
+  - xgboost
+  - joblib

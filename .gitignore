@@ -1,4 +1,3 @@
-cat > .gitignore <<'EOF'
 # ----------------------------
 # Python / Jupyter
 # ----------------------------
@@ -58,4 +57,8 @@ tables.dat
 UrQMD_C_Code/urqmd-4.0/maketables
 UrQMD_C_Code/r_urqmd/urqmd
 UrQMD_C_Code/_build/
-EOF
+
+/data/
+generators/urqmd/urqmd-4.0/urqmd.*
+/generators/urqmd/urqmd-4.0/eosfiles/
+/generators/urqmd/urqmd-4.0/src/mysrc/libcurqmd.a
